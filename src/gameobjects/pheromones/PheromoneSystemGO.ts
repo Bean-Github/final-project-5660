@@ -25,8 +25,8 @@ export default class PheromoneSystemGO extends GameObject {
   private instancedMaterial: InstancedMaterial;
 
   // Settings
-  private sphereLifetime = 15.0;
-  private gridDecay = 0.15;
+  private sphereLifetime = 30.0;
+  private gridDecay = 1.0 / this.sphereLifetime;
   private gridMax = this.gridDecay * this.sphereLifetime; // max pheromone value in grid cells
 
   // GPU buffers

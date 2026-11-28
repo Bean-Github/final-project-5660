@@ -19,8 +19,8 @@ struct SimParams {
 
   moveSpeed: f32,
   gridMax: f32,
-  pad1: f32,
-  pad2: f32,
+  obstacleCount: u32,
+  pheromoneDropDuration: f32,
 };
 
 struct Ant {
@@ -55,6 +55,13 @@ struct Food {
   pad: f32,
 };
 
+struct Obstacle {
+  pos: vec3<f32>,
+  activated: u32,
+  extents: vec3<f32>,
+  pad2: f32,
+}
+
 struct PheromoneInstance {
   posScale: vec4<f32>, // xyz = pos, w = scale
   color: vec4<f32>,    // rgb = color, w = alpha
@@ -68,8 +75,10 @@ struct PheromoneInstance {
 @group(0) @binding(5) var<storage, read_write> foodActive: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> pheromoneInstances: array<PheromoneInstance>;
 @group(0) @binding(7) var<storage, read_write> pheromoneHead: atomic<u32>;
+@group(0) @binding(8) var<storage, read> obstacles: array<Obstacle>;
+//@group(0) @binding(9) var<storage, read> obstacleActive: array<u32>;
 
-// --- Randomness Helpers ---
+// Randomness Helpers
 fn nextRand(state: ptr<function, u32>) -> f32 {
   let prev = *state;
   *state = prev * 747796405u + 2891336453u;
@@ -82,7 +91,134 @@ fn randRange(state: ptr<function, u32>, minVal: f32, maxVal: f32) -> f32 {
   return minVal + nextRand(state) * (maxVal - minVal);
 }
 
-// --- 3D Grid Helpers ---
+// Ray Helpers
+struct RayHit {
+  hit: bool,
+  t: f32,
+  normal: vec2<f32>,
+};
+
+fn rayIntersectAABB2D(
+  origin: vec2<f32>,
+  dir: vec2<f32>,
+  boxMin: vec2<f32>,
+  boxMax: vec2<f32>,
+  maxDist: f32
+) -> RayHit {
+
+  // if origin inside box
+  if (all(origin >= boxMin) && all(origin <= boxMax)) {
+    let toMin = origin - boxMin;
+    let toMax = boxMax - origin;
+
+    var distance = toMin.x;
+    var normal = vec2<f32>(-1.0, 0.0);
+
+    if (toMax.x < distance) {
+      distance = toMax.x;
+      normal = vec2<f32>(1.0, 0.0);
+    }
+    if (toMin.y < distance) {
+      distance = toMin.y;
+      normal = vec2<f32>(0.0, -1.0);
+    }
+    if (toMax.y < distance) {
+      normal = vec2<f32>(0.0, 1.0);
+    }
+
+    return RayHit(true, 0.0, normal);
+  }
+
+  var res = RayHit(false, maxDist, vec2<f32>(0.0));
+
+  let invDir = vec2<f32>(
+    select(1.0 / dir.x, 1e30, abs(dir.x) < 1e-6),
+    select(1.0 / dir.y, 1e30, abs(dir.y) < 1e-6)
+  );
+
+  let t1 = (boxMin - origin) * invDir;
+  let t2 = (boxMax - origin) * invDir;
+
+  let tMinVec = min(t1, t2);
+  let tMaxVec = max(t1, t2);
+
+  let tNear = max(tMinVec.x, tMinVec.y);
+  let tFar = min(tMaxVec.x, tMaxVec.y);
+
+  if (tFar < 0.0 || tNear > tFar || tNear > maxDist) {
+    return res;
+  }
+
+  let tHit = select(tNear, tFar, tNear < 0.0);
+  if (tHit < 0.0 || tHit > maxDist) {
+    return res;
+  }
+
+  res.hit = true;
+  res.t = tHit;
+  if (tMinVec.x > tMinVec.y) {
+    res.normal = vec2<f32>(-sign(dir.x), 0.0);
+  } else {
+    res.normal = vec2<f32>(0.0, -sign(dir.y));
+  }
+  return res;
+}
+
+fn segmentIntersectsBox(
+  start: vec2<f32>,
+  end: vec2<f32>,
+  boxMin: vec2<f32>,
+  boxMax: vec2<f32>
+) -> bool {
+  let delta = end - start;
+  var tEnter = 0.0;
+  var tExit = 1.0;
+
+  for (var axis = 0u; axis < 2u; axis++) {
+    if (abs(delta[axis]) < 1e-6) {
+      if (start[axis] < boxMin[axis] ||
+          start[axis] > boxMax[axis]) {
+        return false;
+      }
+    } else {
+      let a = (boxMin[axis] - start[axis]) / delta[axis];
+      let b = (boxMax[axis] - start[axis]) / delta[axis];
+
+      tEnter = max(tEnter, min(a, b));
+      tExit = min(tExit, max(a, b));
+
+      if (tEnter > tExit) {
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+fn blockedByWall(antPos: vec3<f32>, pos: vec3<f32>) -> bool {
+  let count = min(params.obstacleCount, arrayLength(&obstacles));
+
+  for (var i = 0u; i < count; i++) {
+    let obs = obstacles[i];
+    if (obs.activated == 0u) {
+      continue;
+    }
+
+    if (segmentIntersectsBox(
+      antPos.xz,
+      pos.xz,
+      obs.pos.xz - obs.extents.xz,
+      obs.pos.xz + obs.extents.xz
+    )) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+// Grid Helpers
 fn worldToGridIndex(pos: vec3<f32>) -> i32 {
   let gx = i32(floor((pos.x + params.worldHalfX) / params.cellSize));
   let gy = i32(floor(pos.y / params.cellSize));
@@ -112,11 +248,58 @@ fn samplePheromone(pos: vec3<f32>, channel: u32) -> f32 {
         let idx = (y * i32(params.gridZ) + z) * i32(params.gridX) + x;
         let cell = pheromoneGrid[idx];
         let val = select(cell.x, cell.y, channel == 1u);
-        sum += val * val;
+        sum += max(val, 0.0);
       }
     }
   }
   return sum;
+}
+
+// OBSTACLE AVOIDANCE
+fn getObstacleAvoidance(antPos: vec3<f32>, forward: vec3<f32>) -> vec3<f32> {
+  let lookAhead = 3.0;
+  let antRadius = 0.4;
+  let origin = antPos.xz;
+  let dir = forward.xz;
+
+  var closestHit = RayHit(false, lookAhead, vec2<f32>(0.0));
+
+  for (var i = 0u; i < params.obstacleCount; i++) {
+    if (obstacles[i].activated == 0u) { continue; }
+
+    let obs = obstacles[i];
+    let halfExt = obs.extents.xz + vec2<f32>(antRadius);
+
+    // Fast proximity check before ray math
+    let delta = abs(origin - obs.pos.xz);
+    if (delta.x > halfExt.x + lookAhead || delta.y > halfExt.y + lookAhead) {
+      continue;
+    }
+
+    let boxMin = obs.pos.xz - halfExt;
+    let boxMax = obs.pos.xz + halfExt;
+    let hit = rayIntersectAABB2D(origin, dir, boxMin, boxMax, closestHit.t);
+
+    if (hit.hit) {
+      closestHit = hit;
+    }
+  }
+
+  if (!closestHit.hit) {
+    return vec3<f32>(0.0);
+  }
+
+  // Stronger push the closer the ant is to the wall
+  let urgency = 1.0 - (closestHit.t / lookAhead);
+  let n = closestHit.normal;
+
+  // Slide tangent so ants hitting dead-on pick a side and go around
+  let tangent = vec2<f32>(-n.y, n.x);
+  let slideSign = select(-1.0, 1.0, dot(dir, tangent) >= 0.0);
+  let avoidDir = normalize(n * 0.2 + tangent * slideSign);
+
+  let avoidWeight = 12.0; // Outweighs pheromoneSteer and randomSteer
+  return vec3<f32>(avoidDir.x, 0.0, avoidDir.y) * (urgency * avoidWeight);
 }
 
 // STEERING
@@ -137,30 +320,46 @@ fn handlePheromoneSteering(ant: ptr<function, Ant>, forward: vec3<f32>, right: v
     return;
   }
 
-  (*ant).nextDirUpdateTime = params.time + 0.2;
-  let sensorDst = 2.0;
+  (*ant).nextDirUpdateTime = params.time + 0.08;
   let pheromoneWeight = 4.0;
 
-  let leftDir = normalize(vec3<f32>(forward.x - right.x, 0.0, forward.z - right.z));
-  let rightDir = normalize(vec3<f32>(forward.x + right.x, 0.0, forward.z + right.z));
+  // Sensors at ±60 degrees.
+  let leftDir = forward * 0.5 - right * 0.8660254;
+  let rightDir = forward * 0.5 + right * 0.8660254;
 
-  // if state is 0 (searching), target channel is 1 (food pheromone), else target channel is 0 (home pheromone)
-  // basically look for the opposite pheromone type of what the ant is dropping
   let targetChannel = select(0u, 1u, (*ant).state == 0u);
 
-  let c = samplePheromone((*ant).pos + forward * sensorDst, targetChannel);
-  let l = samplePheromone((*ant).pos + leftDir * sensorDst, targetChannel);
-  let r = samplePheromone((*ant).pos + rightDir * sensorDst, targetChannel);
+  // Near samples help acquire a trail; far samples anticipate its direction.
+  let nearDistance = 0.75;
+  let farDistance = 1.5;
 
+  let c =
+    samplePheromone((*ant).pos + forward * nearDistance, targetChannel) +
+    samplePheromone((*ant).pos + forward * farDistance, targetChannel);
+
+  let l =
+    samplePheromone((*ant).pos + leftDir * nearDistance, targetChannel) +
+    samplePheromone((*ant).pos + leftDir * farDistance, targetChannel);
+
+  let r =
+    samplePheromone((*ant).pos + rightDir * nearDistance, targetChannel) +
+    samplePheromone((*ant).pos + rightDir * farDistance, targetChannel);
   let total = c + l + r;
-  if (total > 0.0) {
-    let steer = forward * (c * c) + leftDir * (l * l) + rightDir * (r * r);
-    if (dot(steer, steer) > 1e-6) {
-      let scale = min(total, 5.0) * pheromoneWeight;
-      (*ant).pheromoneSteer = normalize(steer) * scale;
-    }
-  } else {
-    (*ant).pheromoneSteer = vec3<f32>(0.0);
+  let detectionThreshold = 0.01;
+  (*ant).pheromoneSteer = vec3<f32>(0.0);
+
+  if (total <= detectionThreshold) {
+    return;
+  }
+
+  let weights = vec3<f32>(c, l, r) / total;
+  let steer =
+    forward * weights.x +
+    leftDir * weights.y +
+    rightDir * weights.z;
+
+  if (dot(steer, steer) > 1e-6) {
+    (*ant).pheromoneSteer = normalize(steer) * pheromoneWeight;
   }
 }
 
@@ -178,7 +377,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
   // PHEROMONE DROPPING
   ant.timeSinceSource += dt;
-  if (ant.timeSinceSource < 15.0 && ant.isGrounded == 1u) {
+  if (ant.timeSinceSource < params.pheromoneDropDuration && ant.isGrounded == 1u) {
     let diff = ant.pos - ant.lastPheromonePos;
     if (dot(diff, diff) >= 0.81) { // 0.9^2
       ant.lastPheromonePos = ant.pos;
@@ -188,7 +387,8 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       if (cellIdx >= 0) {
         var cell = pheromoneGrid[cellIdx];
         if (ant.state == 0u) {
-          cell.x = min(cell.x + 1.0, params.gridMax); // x is the blue pheromone (leaving home)
+          let freshness = clamp(1.0 - (ant.timeSinceSource / params.pheromoneDropDuration), 0.05, 1.0);
+          cell.x = min(cell.x + 1.0, params.gridMax);
         } else {
           cell.y = min(cell.y + 1.0, params.gridMax); // y is the red pheromone (returning to colony)
         }
@@ -234,13 +434,39 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Loop through all food items to find the closest one within a certain range or cone
     for (var f = 0u; f < params.foodCount; f++) {
-      if (atomicLoad(&foodActive[f]) != 1u) { continue; } // skip eaten (0) and carried (2)
+      if (atomicLoad(&foodActive[f]) != 1u) {
+        continue;
+      }
 
-      let toFood = vec3<f32>(foods[f].pos.x - ant.pos.x, 0.0, foods[f].pos.z - ant.pos.z);
+      let foodPos = foods[f].pos;
+      let toFood = vec3<f32>(
+        foodPos.x - ant.pos.x,
+        0.0,
+        foodPos.z - ant.pos.z
+      );
       let distSq = dot(toFood, toFood);
+      let canPickUp = distSq < 0.25;
 
-      if (distSq < 0.25) {
-        let res = atomicCompareExchangeWeak(&foodActive[f], 1u, 2u); // set to carried
+      // Reject irrelevant candidates before checking obstacles.
+      if (!canPickUp && distSq >= closestDistSq) {
+        continue;
+      }
+
+      let inCloseRange = distSq <= 16.0;
+      if (!inCloseRange) {
+        let foodDirection = toFood / sqrt(distSq);
+        if (dot(forward, foodDirection) < cosHalfAngle) {
+          continue;
+        }
+      }
+
+      // Neither target nor pick up food through a wall.
+      if (blockedByWall(ant.pos, foodPos)) {
+        continue;
+      }
+
+      if (canPickUp) {
+        let res = atomicCompareExchangeWeak(&foodActive[f], 1u, 2u);
         if (res.exchanged) {
           ant.state = 1u;
           ant.carriedFood = f;
@@ -251,13 +477,9 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       }
 
       if (distSq < closestDistSq) {
-        let inCloseRange = distSq <= 16.0; // 4.0^2
-        let inCone = dot(forward, normalize(toFood)) >= cosHalfAngle;
-        if (inCloseRange || inCone) {
-          closestDistSq = distSq;
-          closestFoodPos = foods[f].pos;
-          foundFood = true;
-        }
+        closestDistSq = distSq;
+        closestFoodPos = foodPos;
+        foundFood = true;
       }
     }
 
@@ -266,6 +488,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       if (dot(dir, dir) > 1e-6) {
         ant.pheromoneSteer = normalize(dir);
       }
+      ant.nextDirUpdateTime = 0.0;
       ant.randomSteer = vec3<f32>(0.0);
     } else if (ant.state == 0u) {
       handlePheromoneSteering(&ant, forward, right);
@@ -281,16 +504,33 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       atomicStore(&foodActive[ant.carriedFood], 0u); // delivered -> hide it
       ant.state = 0u;
       flipAround(&ant);
-    } else if (distToHome < 10.0) {
-      ant.pheromoneSteer = (toHome / max(distToHome, 1e-6)) * 4.0;
+    } else if (!blockedByWall(ant.pos, params.colonyPos) && distToHome < 40.0) {
+      ant.pheromoneSteer =
+        (toHome / max(distToHome, 1e-6)) * 4.0;
+
       ant.randomSteer = vec3<f32>(0.0);
+
+      ant.nextDirUpdateTime = 0.0;
     } else {
       handlePheromoneSteering(&ant, forward, right);
     }
   }
 
   // MOVEMENT & PHYSICS
-  let steerForce = ant.randomSteer + ant.pheromoneSteer;
+  var steerForce = ant.randomSteer + ant.pheromoneSteer;
+
+  var desiredDirection = vec3<f32>(
+    sin(ant.rotationY), 0.0, cos(ant.rotationY)
+  );
+  if (dot(steerForce, steerForce) > 1e-6) {
+    desiredDirection = normalize(steerForce);
+  }
+
+  let obstacleSteer = getObstacleAvoidance(ant.pos, desiredDirection);
+  if (dot(obstacleSteer, obstacleSteer) > 1e-6) {
+    steerForce = obstacleSteer;
+  }
+
   if (dot(steerForce, steerForce) > 1e-6) {
     let desiredVel = normalize(steerForce) * params.moveSpeed;
     var horizVel = vec3<f32>(ant.vel.x, 0.0, ant.vel.z);
@@ -308,12 +548,44 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     ant.vel.z = horizVel.z;
   }
 
+  ant.vel.y -= 9.81 * dt; // gravity
+  ant.pos += ant.vel * dt;
+
+  // COLLISION RESOLVING
+  let antRadius = 0.35;
+  for (var i = 0u; i < params.obstacleCount; i++) {
+    if (obstacles[i].activated == 0u) { continue; }
+
+    let obs = obstacles[i];
+    let halfExt = obs.extents.xz + vec2<f32>(antRadius);
+    let rel = ant.pos.xz - obs.pos.xz;
+    let overlap = halfExt - abs(rel);
+
+    if (overlap.x > 0.0 && overlap.y > 0.0) {
+      let skin = 0.002;
+
+      if (overlap.x < overlap.y) {
+        let s = select(-1.0, 1.0, rel.x >= 0.0);
+        ant.pos.x = obs.pos.x + s * (halfExt.x + skin);
+
+        // Only remove velocity directed into the obstacle.
+        if (ant.vel.x * s < 0.0) {
+          ant.vel.x = 0.0;
+        }
+      } else {
+        let s = select(-1.0, 1.0, rel.y >= 0.0);
+        ant.pos.z = obs.pos.z + s * (halfExt.y + skin);
+
+        if (ant.vel.z * s < 0.0) {
+          ant.vel.z = 0.0;
+        }
+      }
+    }
+  }
+  
   if (ant.vel.x * ant.vel.x + ant.vel.z * ant.vel.z > 1e-6) {
     ant.rotationY = atan2(ant.vel.x, ant.vel.z);
   }
-
-  ant.vel.y -= 9.81 * dt; // gravity
-  ant.pos += ant.vel * dt;
 
   if (ant.pos.y <= 0.0) {
     ant.pos.y = 0.0;

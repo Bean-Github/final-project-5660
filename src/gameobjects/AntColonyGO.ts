@@ -4,10 +4,12 @@ import Cube from '../drawables/Cube';
 import AntSystemGO from './AntSystemGO';
 import PheromoneSystemGO from './pheromones/PheromoneSystemGO';
 import FoodSystemGO from './FoodSystemGO';
+import ObstacleSystemGO from './ObstacleSystemGO';
 
 export default class AntColonyGO extends GameObject {
   colonyRadius = 1.5;
   antSystem: AntSystemGO | null = null;
+  obstacleSystem: ObstacleSystemGO | null = null;
   pheromoneSystem: PheromoneSystemGO | null = null;
   foodSystem: FoodSystemGO | null = null;
 
@@ -20,6 +22,8 @@ export default class AntColonyGO extends GameObject {
     this.drawable = cube;
     this.tag = 'colony';
     this.collider = { type: 'sphere', radius: this.colonyRadius };
+
+    this.setColor(vec3.fromValues(0.9, 0.5, 0.5));
   }
 
   override start(): void {
@@ -33,9 +37,14 @@ export default class AntColonyGO extends GameObject {
       console.error('Failed to spawn FoodSystemGO');
       return;
     }
+    this.obstacleSystem = this.sceneRef?.spawnObject(new ObstacleSystemGO()) || null;
+    if (!this.obstacleSystem) {
+      console.error('Failed to spawn ObstacleSystemGO');
+      return;
+    }
 
     this.antSystem = this.sceneRef?.spawnObject(
-      new AntSystemGO(this.pheromoneSystem, this.foodSystem, this.position, this.colonyRadius),
+      new AntSystemGO(this.pheromoneSystem, this.foodSystem, this.obstacleSystem, this.position, this.colonyRadius),
     ) || null;
   }
 

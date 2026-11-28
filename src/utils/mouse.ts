@@ -7,12 +7,14 @@ export const pos = {
 const buttonsHeld = new Set<number>();
 const buttonsDown = new Set<number>();
 const buttonsUp = new Set<number>();
+let ctrlPressed = false;
 
 export function initMouseInput(canvas: HTMLCanvasElement): () => void {
   const updatePosition = (e: PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
     pos.ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     pos.ndcY = 1 - ((e.clientY - rect.top) / rect.height) * 2;
+    ctrlPressed = e.ctrlKey || e.metaKey;
   };
 
   const onMove = (e: PointerEvent) => {
@@ -36,12 +38,17 @@ export function initMouseInput(canvas: HTMLCanvasElement): () => void {
     buttonsHeld.delete(e.button);
   };
 
+  const onKeyChange = (e: KeyboardEvent) => {
+    ctrlPressed = e.ctrlKey || e.metaKey;
+  };
+
   const onLeave = () => {
     pos.isOverCanvas = false;
   };
 
   const onBlur = () => {
     buttonsHeld.clear();
+    ctrlPressed = false;
   };
 
   canvas.addEventListener('pointermove', onMove);
@@ -49,6 +56,8 @@ export function initMouseInput(canvas: HTMLCanvasElement): () => void {
   canvas.addEventListener('pointerleave', onLeave);
   // Listen on window so releasing outside the canvas still registers
   window.addEventListener('pointerup', onUp);
+  window.addEventListener('keydown', onKeyChange);
+  window.addEventListener('keyup', onKeyChange);
   window.addEventListener('blur', onBlur);
 
   return () => {
@@ -56,10 +65,13 @@ export function initMouseInput(canvas: HTMLCanvasElement): () => void {
     canvas.removeEventListener('pointerdown', onDown);
     canvas.removeEventListener('pointerleave', onLeave);
     window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('keydown', onKeyChange);
+    window.removeEventListener('keyup', onKeyChange);
     window.removeEventListener('blur', onBlur);
     buttonsHeld.clear();
     buttonsDown.clear();
     buttonsUp.clear();
+    ctrlPressed = false;
   };
 }
 
@@ -74,6 +86,10 @@ export function getMouseButtonDown(button = 0): boolean {
 
 export function getMouseButtonUp(button = 0): boolean {
   return buttonsUp.has(button);
+}
+
+export function isCtrlPressed(): boolean {
+  return ctrlPressed;
 }
 
 // Call once at the end of every frame

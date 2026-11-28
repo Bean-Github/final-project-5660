@@ -20,6 +20,7 @@ import antObj from '../assets/ant.obj?raw';
 import instancedAntShader from '../shaders/instancedant.wgsl?raw';
 import antComputeShader from '../compute/antCompute.wgsl?raw';
 import type FoodSystemGO from './FoodSystemGO';
+import type ObstacleSystemGO from './ObstacleSystemGO';
 
 const MAX_ANTS = 10000;
 const FLOATS_PER_INSTANCE = 20; // mat4x4 model (16) + vec4 color (4)
@@ -35,7 +36,12 @@ export default class AntSystemGO extends GameObject {
   private colonyRadius = 1.5;
 
   private moveSpeed = 3.0;
-  private maxLifetime = 30.0;
+  private maxLifetime = 60.0;
+  private pheromoneDropDuration = 40.0;
+
+  setPheromoneDropDuration(seconds: number): void {
+    this.pheromoneDropDuration = seconds;
+  }
 
   // GPU buffers
   private paramsBuffer: GPUBuffer;
@@ -51,16 +57,19 @@ export default class AntSystemGO extends GameObject {
 
   private pheromoneSystem: PheromoneSystemGO;
   private foodSystem: FoodSystemGO;
+  private obstacleSystem: ObstacleSystemGO;
 
   constructor(
     pheromoneSystem: PheromoneSystemGO,
     foodSystem: FoodSystemGO,
+    obstacleSystem: ObstacleSystemGO,
     colonyPos: vec3 = vec3.fromValues(0, 0, 0),
     colonyRadius = 1.5,
   ) {
     super(vec3.fromValues(0, 0, 0));
     this.pheromoneSystem = pheromoneSystem;
     this.foodSystem = foodSystem;
+    this.obstacleSystem = obstacleSystem;
 
     vec3.copy(this.colonyPos, colonyPos);
     this.colonyRadius = colonyRadius;
@@ -105,6 +114,8 @@ export default class AntSystemGO extends GameObject {
         { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+        // { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
       ],
       [
         { binding: 0, resource: { buffer: this.paramsBuffer } },
@@ -115,6 +126,8 @@ export default class AntSystemGO extends GameObject {
         { binding: 5, resource: { buffer: foodSystem.getFoodActiveBuffer() } },
         { binding: 6, resource: { buffer: pheromoneSystem.getInstanceBuffer() } },
         { binding: 7, resource: { buffer: pheromoneSystem.getHeadBuffer() } },
+        { binding: 8, resource: { buffer: obstacleSystem.getObstaclesBuffer() } },
+        //{ binding: 9, resource: { buffer: obstacleSystem.getObstacleActiveBuffer() } },
       ],
     );
   }
@@ -209,8 +222,8 @@ export default class AntSystemGO extends GameObject {
 
     this.paramsF32[16] = this.moveSpeed;
     this.paramsF32[17] = this.pheromoneSystem.getGridMax();
-    this.paramsF32[18] = 0;
-    this.paramsF32[19] = 0;
+    this.paramsU32[18] = this.obstacleSystem.getObstacleCount();
+    this.paramsF32[19] = this.pheromoneDropDuration;
 
     device.queue.writeBuffer(this.paramsBuffer, 0, this.paramsData);
 

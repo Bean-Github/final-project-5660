@@ -27,7 +27,7 @@ export default class SampleScene extends Scene {
         this.colony = new AntColonyGO(vec3.fromValues(0, 0, 0));
         this.spawnObject(this.colony);
 
-        this.colony.spawnAnts(1000);
+        this.colony.spawnAnts(500);
 
         // make plane
         const ground = new GroundGO(vec3.fromValues(0, 0, 0), vec2.fromValues(200, 200));
@@ -46,10 +46,17 @@ export default class SampleScene extends Scene {
             const intersection = Physics.intersectRayPlane(ray, vec3.fromValues(0, 0, 0), vec3.fromValues(0, 1, 0));
 
             if (intersection !== null) {
-                // spawn food
-                this.colony?.foodSystem?.addFood(intersection.point);
+
+                // if ctrl is held down, spawn obstacle else spawn food
+                if (Mouse.isCtrlPressed()) {
+                    this.colony?.obstacleSystem?.addObstacle(intersection.point);
+                } else {
+                    // spawn food
+                    this.colony?.foodSystem?.addFood(intersection.point);
+                }
             }
         }
+
     }
 
     destroyScene(): void {

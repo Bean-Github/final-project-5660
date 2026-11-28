@@ -5,6 +5,13 @@ struct FoodParams {
   _pad1: u32,
 };
 
+// food for the actual food data
+struct Food {
+  pos: vec3<f32>,
+  pad: f32,
+};
+
+// instance for rendering
 struct FoodInstance {
   posScale: vec4<f32>, // xyz = position, w = scale
   color: vec4<f32>,    // rgba
@@ -19,7 +26,7 @@ struct DrawIndexedIndirect {
 };
 
 @group(0) @binding(0) var<uniform> params: FoodParams;
-@group(0) @binding(1) var<storage, read> foods: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> foods: array<Food>;
 @group(0) @binding(2) var<storage, read> foodActive: array<u32>;
 @group(0) @binding(3) var<storage, read_write> visibleInstances: array<FoodInstance>;
 @group(0) @binding(4) var<storage, read_write> indirect: DrawIndexedIndirect;
@@ -36,7 +43,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   }
 
   let outIdx = atomicAdd(&indirect.instanceCount, 1u);
-  let pos = foods[idx].xyz;
+  let pos = foods[idx].pos;
 
   visibleInstances[outIdx].posScale = vec4<f32>(pos, params.scale);
   visibleInstances[outIdx].color = vec4<f32>(0.0, 1.0, 0.0, 1.0);
