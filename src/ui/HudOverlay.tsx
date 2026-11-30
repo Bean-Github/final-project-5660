@@ -204,6 +204,8 @@ export function HudOverlay({
           fontSize: '13px',
         }}
       >
+        Right click + WASD QE to move camera. Shift to go faster.
+        P to pause.
         Left click to place food, Ctrl+Left click to place obstacles
       </div>
     </div>
