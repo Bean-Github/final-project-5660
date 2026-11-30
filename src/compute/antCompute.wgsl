@@ -1,3 +1,5 @@
+const COLONY_RADIUS: f32 = 1.5;
+
 struct SimParams {
   dt: f32,
   time: f32,
@@ -5,7 +7,7 @@ struct SimParams {
   foodCount: u32,
 
   colonyPos: vec3<f32>,
-  colonyRadius: f32,
+  pheromoneStrength: f32,
 
   gridX: u32,
   gridY: u32,
@@ -21,6 +23,11 @@ struct SimParams {
   gridMax: f32,
   obstacleCount: u32,
   pheromoneDropDuration: f32,
+
+  wanderStrength: f32,
+  steerStrength: f32,
+  obstacleAvoidStrength: f32,
+  _pad0: f32,
 };
 
 struct Ant {
@@ -52,7 +59,7 @@ struct AntInstance {
 
 struct Food {
   pos: vec3<f32>,
-  pad: f32,
+  activated: atomic<u32>,
 };
 
 struct Obstacle {
@@ -72,7 +79,7 @@ struct PheromoneInstance {
 @group(0) @binding(2) var<storage, read_write> instances: array<AntInstance>;
 @group(0) @binding(3) var<storage, read_write> pheromoneGrid: array<vec2<f32>>;
 @group(0) @binding(4) var<storage, read_write> foods: array<Food>;
-@group(0) @binding(5) var<storage, read_write> foodActive: array<atomic<u32>>;
+// @group(0) @binding(5) var<storage, read_write> foodActive: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read_write> pheromoneInstances: array<PheromoneInstance>;
 @group(0) @binding(7) var<storage, read_write> pheromoneHead: atomic<u32>;
 @group(0) @binding(8) var<storage, read> obstacles: array<Obstacle>;
@@ -298,7 +305,7 @@ fn getObstacleAvoidance(antPos: vec3<f32>, forward: vec3<f32>) -> vec3<f32> {
   let slideSign = select(-1.0, 1.0, dot(dir, tangent) >= 0.0);
   let avoidDir = normalize(n * 0.2 + tangent * slideSign);
 
-  let avoidWeight = 12.0; // Outweighs pheromoneSteer and randomSteer
+  let avoidWeight = params.obstacleAvoidStrength; // Outweighs pheromoneSteer and randomSteer
   return vec3<f32>(avoidDir.x, 0.0, avoidDir.y) * (urgency * avoidWeight);
 }
 
@@ -321,7 +328,7 @@ fn handlePheromoneSteering(ant: ptr<function, Ant>, forward: vec3<f32>, right: v
   }
 
   (*ant).nextDirUpdateTime = params.time + 0.08;
-  let pheromoneWeight = 4.0;
+  let pheromoneWeight = params.pheromoneStrength;
 
   // Sensors at ±60 degrees.
   let leftDir = forward * 0.5 - right * 0.8660254;
@@ -421,7 +428,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
         bestDir = cand;
       }
     }
-    ant.randomSteer = bestDir;
+    ant.randomSteer = bestDir * params.wanderStrength;
   }
 
   // SEARCHING FOR FOOD STEERING
@@ -434,7 +441,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
 
     // Loop through all food items to find the closest one within a certain range or cone
     for (var f = 0u; f < params.foodCount; f++) {
-      if (atomicLoad(&foodActive[f]) != 1u) {
+      if (atomicLoad(&foods[f].activated) != 1u) {
         continue;
       }
 
@@ -466,7 +473,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
       }
 
       if (canPickUp) {
-        let res = atomicCompareExchangeWeak(&foodActive[f], 1u, 2u);
+        let res = atomicCompareExchangeWeak(&foods[f].activated, 1u, 2u);        
         if (res.exchanged) {
           ant.state = 1u;
           ant.carriedFood = f;
@@ -500,13 +507,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let toHome = vec3<f32>(params.colonyPos.x - ant.pos.x, 0.0, params.colonyPos.z - ant.pos.z);
     let distToHome = length(toHome);
 
-    if (distToHome < params.colonyRadius) {
-      atomicStore(&foodActive[ant.carriedFood], 0u); // delivered -> hide it
+    if (distToHome < COLONY_RADIUS) {
+      atomicStore(&foods[ant.carriedFood].activated, 0u); // delivered -> hide it
       ant.state = 0u;
       flipAround(&ant);
-    } else if (!blockedByWall(ant.pos, params.colonyPos) && distToHome < 40.0) {
+    } else if (!blockedByWall(ant.pos, params.colonyPos) && distToHome < 10.0) {
       ant.pheromoneSteer =
-        (toHome / max(distToHome, 1e-6)) * 4.0;
+        (toHome / max(distToHome, 1e-6)) * params.pheromoneStrength;
 
       ant.randomSteer = vec3<f32>(0.0);
 
@@ -534,11 +541,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
   if (dot(steerForce, steerForce) > 1e-6) {
     let desiredVel = normalize(steerForce) * params.moveSpeed;
     var horizVel = vec3<f32>(ant.vel.x, 0.0, ant.vel.z);
-    var accel = (desiredVel - horizVel) * 8.0;
+    var accel = (desiredVel - horizVel) * params.steerStrength;
     let accelMag = length(accel);
-    if (accelMag > 8.0) {
-      accel = accel * (8.0 / accelMag);
+    if (accelMag > params.steerStrength) {
+      accel = accel * (params.steerStrength / accelMag);
     }
+
     horizVel += accel * dt;
     let speed = length(horizVel);
     if (speed > params.moveSpeed) {
@@ -600,7 +608,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (ant.state == 1u) {
       // Drop the food on the ground where the ant died
       foods[ant.carriedFood].pos.y = 0.0;
-      atomicStore(&foodActive[ant.carriedFood], 1u);
+      atomicStore(&foods[ant.carriedFood].activated, 1u);
     }
 
     ant.pos = params.colonyPos;

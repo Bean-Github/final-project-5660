@@ -13,6 +13,8 @@ export default class AntColonyGO extends GameObject {
   pheromoneSystem: PheromoneSystemGO | null = null;
   foodSystem: FoodSystemGO | null = null;
 
+  foodCollected = 0;
+
   constructor(position: vec3) {
     super(position);
 
@@ -44,7 +46,7 @@ export default class AntColonyGO extends GameObject {
     }
 
     this.antSystem = this.sceneRef?.spawnObject(
-      new AntSystemGO(this.pheromoneSystem, this.foodSystem, this.obstacleSystem, this.position, this.colonyRadius),
+      new AntSystemGO(this.pheromoneSystem, this.foodSystem, this.obstacleSystem, this.position),
     ) || null;
   }
 
@@ -52,5 +54,9 @@ export default class AntColonyGO extends GameObject {
 
   spawnAnts(count: number): void {
     this.antSystem?.spawnAnts(count, this.position);
+  }
+
+  addCollectedFood(amount = 1): void {
+    this.foodCollected += amount;
   }
 }

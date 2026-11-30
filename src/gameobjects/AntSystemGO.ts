@@ -21,6 +21,7 @@ import instancedAntShader from '../shaders/instancedant.wgsl?raw';
 import antComputeShader from '../compute/antCompute.wgsl?raw';
 import type FoodSystemGO from './FoodSystemGO';
 import type ObstacleSystemGO from './ObstacleSystemGO';
+import type { AntSettings } from '../types/AntSettings';
 
 const MAX_ANTS = 10000;
 const FLOATS_PER_INSTANCE = 20; // mat4x4 model (16) + vec4 color (4)
@@ -33,19 +34,18 @@ export default class AntSystemGO extends GameObject {
 
   private antCount = 0;
   private colonyPos = vec3.create();
-  private colonyRadius = 1.5;
 
   private moveSpeed = 3.0;
   private maxLifetime = 60.0;
   private pheromoneDropDuration = 40.0;
-
-  setPheromoneDropDuration(seconds: number): void {
-    this.pheromoneDropDuration = seconds;
-  }
+  private pheromoneStrength = 4.0;
+  private wanderStrength = 1.0;
+  private steerStrength = 8.0;
+  private obstacleAvoidStrength = 12.0;
 
   // GPU buffers
   private paramsBuffer: GPUBuffer;
-  private paramsData = new ArrayBuffer(80); // 20 x 4 bytes
+  private paramsData = new ArrayBuffer(96); // 24 x 4 bytes
   private paramsF32 = new Float32Array(this.paramsData);
   private paramsU32 = new Uint32Array(this.paramsData);
 
@@ -59,12 +59,65 @@ export default class AntSystemGO extends GameObject {
   private foodSystem: FoodSystemGO;
   private obstacleSystem: ObstacleSystemGO;
 
+
+setMoveSpeed(speed: number): void {
+    this.moveSpeed = speed;
+  }
+
+  setMaxLifetime(seconds: number): void {
+    this.maxLifetime = seconds;
+  }
+
+  setPheromoneDropDuration(seconds: number): void {
+    this.pheromoneDropDuration = seconds;
+  }
+
+  setPheromoneStrength(strength: number): void {
+    this.pheromoneStrength = strength;
+  }
+
+  setWanderStrength(strength: number): void {
+    this.wanderStrength = strength;
+  }
+
+  setSteerStrength(strength: number): void {
+    this.steerStrength = strength;
+  }
+
+  setObstacleAvoidStrength(strength: number): void {
+    this.obstacleAvoidStrength = strength;
+  }
+
+  setColony(pos: vec3): void {
+    vec3.copy(this.colonyPos, pos);
+  }
+
+  setAntCount(targetCount: number): void {
+    const clamped = Math.max(0, Math.min(MAX_ANTS, Math.floor(targetCount)));
+    if (clamped > this.antCount) {
+      this.spawnAnts(clamped - this.antCount);
+    } else {
+      this.antCount = clamped;
+      this.instancedMaterial.instanceCount = clamped;
+    }
+  }
+
+  applySettings(settings: AntSettings): void {
+    this.moveSpeed = settings.moveSpeed;
+    this.maxLifetime = settings.maxLifetime;
+    this.pheromoneDropDuration = settings.pheromoneDropDuration;
+    this.pheromoneStrength = settings.pheromoneStrength;
+    this.wanderStrength = settings.wanderStrength;
+    this.steerStrength = settings.steerStrength;
+    this.obstacleAvoidStrength = settings.obstacleAvoidStrength;
+    this.setAntCount(settings.antCount);
+  }
+
   constructor(
     pheromoneSystem: PheromoneSystemGO,
     foodSystem: FoodSystemGO,
     obstacleSystem: ObstacleSystemGO,
     colonyPos: vec3 = vec3.fromValues(0, 0, 0),
-    colonyRadius = 1.5,
   ) {
     super(vec3.fromValues(0, 0, 0));
     this.pheromoneSystem = pheromoneSystem;
@@ -72,7 +125,6 @@ export default class AntSystemGO extends GameObject {
     this.obstacleSystem = obstacleSystem;
 
     vec3.copy(this.colonyPos, colonyPos);
-    this.colonyRadius = colonyRadius;
 
     const antMesh = new ObjDrawable(antObj);
     antMesh.create();
@@ -90,13 +142,13 @@ export default class AntSystemGO extends GameObject {
     this.material = this.instancedMaterial;
     this.tag = 'ant_system';
 
-    // SETUP COMPUTE SHADER BELOW
+    // SETUP COMPUTE SHADER
     const device = getDevice();
 
     this.paramsBuffer = device.createBuffer({
-      size: 80,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
+        size: 96,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
 
     this.antsBuffer = device.createBuffer({
       size: MAX_ANTS * ANT_STRIDE_BYTES,
@@ -111,7 +163,7 @@ export default class AntSystemGO extends GameObject {
         { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        //{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
         { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
@@ -123,18 +175,13 @@ export default class AntSystemGO extends GameObject {
         { binding: 2, resource: { buffer: this.instancedMaterial.instanceBuffer } },
         { binding: 3, resource: { buffer: pheromoneSystem.getGridBuffer() } },
         { binding: 4, resource: { buffer: foodSystem.getFoodsBuffer() } },
-        { binding: 5, resource: { buffer: foodSystem.getFoodActiveBuffer() } },
+        // { binding: 5, resource: { buffer: foodSystem.getFoodActiveBuffer() } },
         { binding: 6, resource: { buffer: pheromoneSystem.getInstanceBuffer() } },
         { binding: 7, resource: { buffer: pheromoneSystem.getHeadBuffer() } },
         { binding: 8, resource: { buffer: obstacleSystem.getObstaclesBuffer() } },
         //{ binding: 9, resource: { buffer: obstacleSystem.getObstacleActiveBuffer() } },
       ],
     );
-  }
-
-  setColony(pos: vec3, radius: number): void {
-    vec3.copy(this.colonyPos, pos);
-    this.colonyRadius = radius;
   }
 
   spawnAnts(count: number, origin: vec3 = this.colonyPos): void {
@@ -208,7 +255,7 @@ export default class AntSystemGO extends GameObject {
     this.paramsF32[4] = this.colonyPos[0];
     this.paramsF32[5] = this.colonyPos[1];
     this.paramsF32[6] = this.colonyPos[2];
-    this.paramsF32[7] = this.colonyRadius;
+    this.paramsF32[7] = this.pheromoneStrength;
 
     this.paramsU32[8] = PHEROMONE_GRID_X;
     this.paramsU32[9] = PHEROMONE_GRID_Y;
@@ -224,6 +271,11 @@ export default class AntSystemGO extends GameObject {
     this.paramsF32[17] = this.pheromoneSystem.getGridMax();
     this.paramsU32[18] = this.obstacleSystem.getObstacleCount();
     this.paramsF32[19] = this.pheromoneDropDuration;
+
+    this.paramsF32[20] = this.wanderStrength;
+    this.paramsF32[21] = this.steerStrength;
+    this.paramsF32[22] = this.obstacleAvoidStrength;
+    this.paramsF32[23] = 0.0; // padding
 
     device.queue.writeBuffer(this.paramsBuffer, 0, this.paramsData);
 

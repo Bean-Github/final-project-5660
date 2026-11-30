@@ -7,4 +7,5 @@ export default defineConfig({
     global: 'globalThis',
   },
   plugins: [react()],
+  base: '/final-project-5660/',
 })

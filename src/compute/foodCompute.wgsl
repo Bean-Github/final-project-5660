@@ -8,7 +8,7 @@ struct FoodParams {
 // food for the actual food data
 struct Food {
   pos: vec3<f32>,
-  pad: f32,
+  activated: u32,
 };
 
 // instance for rendering
@@ -27,7 +27,7 @@ struct DrawIndexedIndirect {
 
 @group(0) @binding(0) var<uniform> params: FoodParams;
 @group(0) @binding(1) var<storage, read> foods: array<Food>;
-@group(0) @binding(2) var<storage, read> foodActive: array<u32>;
+// @group(0) @binding(2) var<storage, read> foodActive: array<u32>;
 @group(0) @binding(3) var<storage, read_write> visibleInstances: array<FoodInstance>;
 @group(0) @binding(4) var<storage, read_write> indirect: DrawIndexedIndirect;
 
@@ -38,7 +38,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
 
-  if (foodActive[idx] == 0u) {
+  if (foods[idx].activated == 0u) {
     return;
   }
 

@@ -14,11 +14,22 @@ import { initMouseInput, endInputFrame } from './utils/mouse'
 
 import { getTime } from './utils/time';
 import { initPipelineConfig } from './rendering/pipelineConfig';
+import { DEFAULT_ANT_SETTINGS, type AntSettings } from './types/AntSettings';
+
+export interface SceneCallbacks {
+  onFoodChange?: (count: number) => void;
+}
+
+export interface SceneController {
+  updateAntSettings: (settings: AntSettings) => void;
+  destroy: () => void;
+}
 
 export async function startScene(
   canvas: HTMLCanvasElement,
   signal: AbortSignal,
-): Promise<() => void> {
+  callbacks?: SceneCallbacks,
+): Promise<SceneController> {
   if (!navigator.gpu) throw new Error('WebGPU is unavailable');
 
   const adapter = await navigator.gpu.requestAdapter();
@@ -29,7 +40,10 @@ export async function startScene(
   // React may have removed the canvas while the request was in progress.
   if (signal.aborted) {
     device.destroy();
-    return () => {};
+    return {
+      updateAntSettings: () => {},
+      destroy: () => {},
+    };
   }
 
   setDevice(device);
@@ -73,12 +87,22 @@ export async function startScene(
   stats.dom.style.top = '0';
   document.body.appendChild(stats.dom);
 
+  let currentAntSettings: AntSettings = { ...DEFAULT_ANT_SETTINGS };
+
+  function updateAntSettings(settings: AntSettings) {
+    currentAntSettings = settings;
+    scene.colony?.antSystem?.applySettings(settings); // <-- apply live
+  }
+
   async function restartScene() {
     getTime().time = 0;
+    lastReportedFood = -1;
     scene.destroyScene();
     objectManager.destroyAll();
     await objectManager.setupObjectManager();
     await scene.setupScene();
+
+    scene.colony?.antSystem?.applySettings(currentAntSettings);
   }
 
   let resumeSpeed = 1.0;
@@ -176,6 +200,8 @@ export async function startScene(
     camera.updateProjectionMatrix();
   }
 
+  let lastReportedFood = -1;
+
   function tick(currTime: number) {
     const realDt = previousTime === undefined
       ? 0
@@ -223,6 +249,13 @@ export async function startScene(
     device.queue.submit([encoder.finish()]);
 
     stats.end();
+
+    const currentFood = scene.colony?.foodSystem?.getDeliveredFoodCount() ?? 0;
+    if (currentFood !== lastReportedFood) {
+      lastReportedFood = currentFood;
+      callbacks?.onFoodChange?.(currentFood);
+    }
+
     frameId = requestAnimationFrame(tick); // this asks the browser to call tick() again when it's time to render a new frame
   }
 
@@ -230,7 +263,7 @@ export async function startScene(
   resize();
   tick(0);
 
-  return () => {
+const destroy = () => {
     cancelAnimationFrame(frameId);
     window.removeEventListener('keydown', onPausePressed);
     window.removeEventListener('resize', resize);
@@ -239,10 +272,11 @@ export async function startScene(
     msaaTexture?.destroy();
     scene.destroyScene();
     objectManager.destroyAll();
-
     depthTexture?.destroy();
     device.destroy();
   };
+
+  return { updateAntSettings, destroy };
 }
 
 
