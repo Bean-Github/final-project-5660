@@ -138,7 +138,7 @@ class Icosphere extends Drawable {
         let t2 = nextTriangles[triangleIdx] = new Uint32Array(buffers[b], indexByteOffset + (triangleIdx++) * 3 * Uint32Array.BYTES_PER_ELEMENT, 3);
         let t3 = nextTriangles[triangleIdx] = new Uint32Array(buffers[b], indexByteOffset + (triangleIdx++) * 3 * Uint32Array.BYTES_PER_ELEMENT, 3);
 
-        let triangleOffset = nextTriangles.length;
+        //let triangleOffset = nextTriangles.length;
         t0.set([v0, v3, v5]);
         t1.set([v3, v4, v5]);
         t2.set([v3, v1, v4]);

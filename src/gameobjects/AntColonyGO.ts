@@ -50,7 +50,7 @@ export default class AntColonyGO extends GameObject {
     ) || null;
   }
 
-  override update(dt: number): void {}
+  override update(dt: number): void { dt;}
 
   spawnAnts(count: number): void {
     this.antSystem?.spawnAnts(count, this.position);

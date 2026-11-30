@@ -16,6 +16,10 @@ export default function App() {
     sceneControllerRef.current?.updateAntSettings(next);
   };
 
+  const handleToggleAntMan = (enabled: boolean) => {
+    sceneControllerRef.current?.setAntManMode(enabled);
+  };
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -53,6 +57,7 @@ export default function App() {
         foodCount={foodCount}
         antSettings={antSettings}
         onAntSettingsChange={handleAntSettingsChange}
+        onToggleAntMan={handleToggleAntMan}
       />
     </div>
   );

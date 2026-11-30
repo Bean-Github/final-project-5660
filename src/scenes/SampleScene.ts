@@ -36,6 +36,7 @@ export default class SampleScene extends Scene {
 
     // if you click the ground place a food there
     updateScene(dt: number): void {
+        dt;
         // get mouse and convert to a ray
         if (!Mouse.pos.isOverCanvas) return;
 

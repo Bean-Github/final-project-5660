@@ -17,6 +17,7 @@ import PheromoneSystemGO, {
 } from './pheromones/PheromoneSystemGO';
 
 import antObj from '../assets/ant.obj?raw';
+import antManObj from '../assets/antman.obj?raw';
 import instancedAntShader from '../shaders/instancedant.wgsl?raw';
 import antComputeShader from '../compute/antCompute.wgsl?raw';
 import type FoodSystemGO from './FoodSystemGO';
@@ -59,6 +60,8 @@ export default class AntSystemGO extends GameObject {
   private foodSystem: FoodSystemGO;
   private obstacleSystem: ObstacleSystemGO;
 
+  private antObjDrawable: ObjDrawable;
+  private antManObjDrawable: ObjDrawable;
 
 setMoveSpeed(speed: number): void {
     this.moveSpeed = speed;
@@ -113,6 +116,60 @@ setMoveSpeed(speed: number): void {
     this.setAntCount(settings.antCount);
   }
 
+  private createComputeShader(): ComputeShader {
+    return new ComputeShader(
+      antComputeShader,
+      [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
+        { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
+      ],
+      [
+        { binding: 0, resource: { buffer: this.paramsBuffer } },
+        { binding: 1, resource: { buffer: this.antsBuffer } },
+        { binding: 2, resource: { buffer: this.instancedMaterial.instanceBuffer } },
+        { binding: 3, resource: { buffer: this.pheromoneSystem.getGridBuffer() } },
+        { binding: 4, resource: { buffer: this.foodSystem.getFoodsBuffer() } },
+        { binding: 6, resource: { buffer: this.pheromoneSystem.getInstanceBuffer() } },
+        { binding: 7, resource: { buffer: this.pheromoneSystem.getHeadBuffer() } },
+        { binding: 8, resource: { buffer: this.obstacleSystem.getObstaclesBuffer() } },
+      ],
+    );
+  }
+
+  setToMan(): void {
+    this.drawable = this.antManObjDrawable;
+    const antManImage = Textures.getTexture('antMan');
+    this.instancedMaterial = new InstancedTextureMaterial(
+      this.instanceData,
+      this.antCount,
+      FLOATS_PER_INSTANCE,
+      antManImage,
+      instancedAntShader,
+    );
+    this.material = this.instancedMaterial;
+    this.antCompute = this.createComputeShader();
+  }
+
+  setToAnt(): void {
+    this.drawable = this.antObjDrawable;
+    const antImage = Textures.getTexture('ant');
+    this.instancedMaterial = new InstancedTextureMaterial(
+      this.instanceData,
+      this.antCount,
+      FLOATS_PER_INSTANCE,
+      antImage,
+      instancedAntShader,
+    );
+    this.material = this.instancedMaterial;
+    this.antCompute = this.createComputeShader();
+  }
+
   constructor(
     pheromoneSystem: PheromoneSystemGO,
     foodSystem: FoodSystemGO,
@@ -126,9 +183,13 @@ setMoveSpeed(speed: number): void {
 
     vec3.copy(this.colonyPos, colonyPos);
 
-    const antMesh = new ObjDrawable(antObj);
-    antMesh.create();
-    this.drawable = antMesh;
+    this.antObjDrawable = new ObjDrawable(antObj);
+    this.antObjDrawable.create();
+    
+    this.antManObjDrawable = new ObjDrawable(antManObj);
+    this.antManObjDrawable.create();
+    
+    this.drawable = this.antObjDrawable;
     this.setColor(vec3.fromValues(255 / 255, 66 / 255, 56 / 255));
 
     const antImage = Textures.getTexture('ant');
@@ -155,33 +216,7 @@ setMoveSpeed(speed: number): void {
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
 
-    this.antCompute = new ComputeShader(
-      antComputeShader,
-      [
-        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } },
-        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 2, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 3, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 4, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        //{ binding: 5, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-        { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'read-only-storage' } },
-        // { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'storage' } },
-      ],
-      [
-        { binding: 0, resource: { buffer: this.paramsBuffer } },
-        { binding: 1, resource: { buffer: this.antsBuffer } },
-        { binding: 2, resource: { buffer: this.instancedMaterial.instanceBuffer } },
-        { binding: 3, resource: { buffer: pheromoneSystem.getGridBuffer() } },
-        { binding: 4, resource: { buffer: foodSystem.getFoodsBuffer() } },
-        // { binding: 5, resource: { buffer: foodSystem.getFoodActiveBuffer() } },
-        { binding: 6, resource: { buffer: pheromoneSystem.getInstanceBuffer() } },
-        { binding: 7, resource: { buffer: pheromoneSystem.getHeadBuffer() } },
-        { binding: 8, resource: { buffer: obstacleSystem.getObstaclesBuffer() } },
-        //{ binding: 9, resource: { buffer: obstacleSystem.getObstacleActiveBuffer() } },
-      ],
-    );
+    this.antCompute = this.createComputeShader();
   }
 
   spawnAnts(count: number, origin: vec3 = this.colonyPos): void {

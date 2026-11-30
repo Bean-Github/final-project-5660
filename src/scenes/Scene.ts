@@ -1,9 +1,7 @@
 /// <reference types="@webgpu/types" />
 
-import { vec3, mat4 } from 'gl-matrix';
 import type ObjectManager from '../ObjectManager';
 import type GameObject from '../gameobjects/GameObject';
-import Material from '../materials/Material';
 
 // helpers
 let activeScene: Scene | null = null;
@@ -36,7 +34,7 @@ export default abstract class Scene {
     }
 
     updateScene(dt: number): void
-    { }
+    { dt; }
 
     destroyScene(): void
     { }

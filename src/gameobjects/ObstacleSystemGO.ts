@@ -1,6 +1,5 @@
 import { vec3 } from 'gl-matrix';
 import GameObject from './GameObject';
-import Icosphere from '../drawables/Icosphere';
 import InstancedMaterial from '../materials/InstancedMaterial';
 import ComputeShader from '../compute/ComputeShader';
 import { getDevice } from '../rendering/gpuDeviceRef';
@@ -154,6 +153,7 @@ export default class ObstacleSystemGO extends GameObject {
   override start(): void {}
 
   override update(_dt: number): void {
+    _dt;
     const device = getDevice();
 
     // Always reset indirect instanceCount so empty food draws 0 instances

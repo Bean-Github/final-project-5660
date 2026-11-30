@@ -5,14 +5,23 @@ interface HudOverlayProps {
   foodCount: number;
   antSettings: AntSettings;
   onAntSettingsChange: (next: AntSettings) => void;
+  onToggleAntMan: (enabled: boolean) => void;
 }
 
 export function HudOverlay({
   foodCount,
   antSettings,
   onAntSettingsChange,
+  onToggleAntMan,
 }: HudOverlayProps) {
   const [open, setOpen] = useState(true);
+  const [isAntMan, setIsAntMan] = useState(false);
+
+  const handleToggleAntMan = () => {
+    const next = !isAntMan;
+    setIsAntMan(next);
+    onToggleAntMan(next);
+  };
 
   const update = <K extends keyof AntSettings>(key: K, value: AntSettings[K]) => {
     onAntSettingsChange({ ...antSettings, [key]: value });
@@ -142,6 +151,26 @@ export function HudOverlay({
               step={0.1}
               onChange={(v) => update('obstacleAvoidStrength', v)}
             />
+
+            <button
+            type="button"
+            onClick={handleToggleAntMan}
+            style={{
+                marginTop: '4px',
+                padding: '6px 10px',
+                borderRadius: '4px',
+                border: '1px solid rgba(255, 255, 255, 0.25)',
+                background: isAntMan
+                ? 'rgba(220, 60, 60, 0.55)'
+                : 'rgba(255, 255, 255, 0.1)',
+                color: 'white',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 600,
+            }}
+            >
+                {isAntMan ? 'MAN MODE!' : 'turn to man?'}
+            </button>
 
             <button
               type="button"

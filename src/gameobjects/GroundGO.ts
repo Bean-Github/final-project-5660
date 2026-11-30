@@ -27,7 +27,7 @@ export default class GroundGO extends GameObject {
     }
 
     override update(dt: number): void {
-
+        dt;
     }
 
 

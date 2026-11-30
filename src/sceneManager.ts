@@ -22,6 +22,7 @@ export interface SceneCallbacks {
 
 export interface SceneController {
   updateAntSettings: (settings: AntSettings) => void;
+  setAntManMode: (enabled: boolean) => void;
   destroy: () => void;
 }
 
@@ -42,6 +43,7 @@ export async function startScene(
     device.destroy();
     return {
       updateAntSettings: () => {},
+      setAntManMode: () => {},
       destroy: () => {},
     };
   }
@@ -94,6 +96,17 @@ export async function startScene(
     scene.colony?.antSystem?.applySettings(settings); // <-- apply live
   }
 
+  let isAntManMode = false;
+
+  function setAntManMode(enabled: boolean) {
+    isAntManMode = enabled;
+    if (enabled) {
+      scene.colony?.antSystem?.setToMan();
+    } else {
+      scene.colony?.antSystem?.setToAnt();
+    }
+  }
+
   async function restartScene() {
     getTime().time = 0;
     lastReportedFood = -1;
@@ -101,8 +114,10 @@ export async function startScene(
     objectManager.destroyAll();
     await objectManager.setupObjectManager();
     await scene.setupScene();
-
     scene.colony?.antSystem?.applySettings(currentAntSettings);
+    if (isAntManMode) {
+      scene.colony?.antSystem?.setToMan();
+    }
   }
 
   let resumeSpeed = 1.0;
@@ -276,7 +291,7 @@ const destroy = () => {
     device.destroy();
   };
 
-  return { updateAntSettings, destroy };
+  return { updateAntSettings, destroy, setAntManMode };
 }
 
 
