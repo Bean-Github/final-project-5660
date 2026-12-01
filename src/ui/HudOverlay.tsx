@@ -6,6 +6,7 @@ interface HudOverlayProps {
   antSettings: AntSettings;
   onAntSettingsChange: (next: AntSettings) => void;
   onToggleAntMan: (enabled: boolean) => void;
+  onToggleFollowAnt: (enabled: boolean) => void;
 }
 
 export function HudOverlay({
@@ -13,14 +14,22 @@ export function HudOverlay({
   antSettings,
   onAntSettingsChange,
   onToggleAntMan,
+  onToggleFollowAnt,
 }: HudOverlayProps) {
   const [open, setOpen] = useState(true);
   const [isAntMan, setIsAntMan] = useState(false);
+  const [isFollowingAnt, setIsFollowingAnt] = useState(false);
 
   const handleToggleAntMan = () => {
     const next = !isAntMan;
     setIsAntMan(next);
     onToggleAntMan(next);
+  };
+
+  const handleToggleFollowAnt = () => {
+    const next = !isFollowingAnt;
+    setIsFollowingAnt(next);
+    onToggleFollowAnt(next);
   };
 
   const update = <K extends keyof AntSettings>(key: K, value: AntSettings[K]) => {
@@ -90,8 +99,8 @@ export function HudOverlay({
             <Slider
               label="Ant Count"
               value={antSettings.antCount}
-              min={0}
-              max={10000}
+              min={1}
+              max={5000}
               step={1}
               onChange={(v) => update('antCount', v)}
             />
@@ -170,6 +179,26 @@ export function HudOverlay({
             }}
             >
                 {isAntMan ? 'MAN MODE!' : 'turn to man?'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleToggleFollowAnt}
+              style={{
+                marginTop: '4px',
+                padding: '6px 10px',
+                borderRadius: '4px',
+                border: '1px solid rgba(255, 255, 255, 0.25)',
+                background: isFollowingAnt
+                  ? 'rgba(60, 150, 220, 0.55)'
+                  : 'rgba(255, 255, 255, 0.1)',
+                color: 'white',
+                cursor: 'pointer',
+                fontSize: '12px',
+                fontWeight: 600,
+              }}
+            >
+              {isFollowingAnt ? 'Stop Following Ant' : 'Follow Ant'}
             </button>
 
             <button

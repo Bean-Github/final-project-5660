@@ -1,4 +1,7 @@
 import { vec3, mat4 } from 'gl-matrix';
+import { getScene } from './scenes/Scene';
+import type SampleScene from './scenes/SampleScene';
+import type AntSystemGO from './gameobjects/AntSystemGO';
 
 const WORLD_UP = vec3.fromValues(0, 1, 0);
 
@@ -26,6 +29,10 @@ class Camera {
   private pointerId: number | null = null;
   private lastX = 0;
   private lastY = 0;
+
+  private followingAnt: boolean = false;
+  private currentlyFollowingAntIndex: number = -1;
+  private antSystem: AntSystemGO | null = null;
 
   constructor(canvas: HTMLCanvasElement, position: vec3, target: vec3) {
     this.canvas = canvas;
@@ -153,7 +160,54 @@ class Camera {
     );
   }
 
+  followAnt(antIndex: number): void {
+    const scene = getScene() as SampleScene;
+    const colony = scene.colony;
+    if (!colony) return;
+
+    this.antSystem = colony.antSystem;
+
+    this.antSystem?.setTrackedAnt(antIndex);
+
+    this.followingAnt = true;
+    this.currentlyFollowingAntIndex = antIndex;
+  }
+
+  stopFollowingAnt(): void {
+    this.antSystem?.setTrackedAnt(-1);
+    this.followingAnt = false;
+    this.currentlyFollowingAntIndex = -1;
+    this.antSystem = null;
+
+    // Sync yaw/pitch/distance
+    this.distance = Math.max(vec3.distance(this.eye, this.pivot), 0.01);
+    const direction = vec3.create();
+    vec3.sub(direction, this.pivot, this.eye);
+    vec3.normalize(direction, direction);
+    this.yaw = Math.atan2(direction[0], -direction[2]);
+    this.pitch = Math.asin(Math.max(-1, Math.min(1, direction[1])));
+  }
+
   update(dt: number): void {
+    if (this.followingAnt) {
+      if (!this.antSystem) return;
+      const antModelMatrix = this.antSystem.getAntModelMatrix(this.currentlyFollowingAntIndex);
+
+      // Extract position and forward direction (+Z column)
+      const antPosition = vec3.fromValues(antModelMatrix[12], antModelMatrix[13], antModelMatrix[14]);
+      const antForward = vec3.fromValues(antModelMatrix[8], antModelMatrix[9], antModelMatrix[10]);
+      vec3.normalize(antForward, antForward);
+
+      vec3.copy(this.pivot, antPosition);
+
+      // Place camera 5 units behind and 2 units above the ant
+      vec3.scaleAndAdd(this.eye, antPosition, antForward, -5);
+      this.eye[1] += 2;
+
+      mat4.lookAt(this.viewMatrix, this.eye, this.pivot, WORLD_UP);
+      return;
+    }
+
     const forward = this.forward();
     const right = vec3.create();
     vec3.cross(right, forward, WORLD_UP);
@@ -201,7 +255,7 @@ class Camera {
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
 
-    if (this.pointerId !== null &&
+    if (this.pointerId !== null && 
         this.canvas.hasPointerCapture(this.pointerId)) {
       this.canvas.releasePointerCapture(this.pointerId);
     }

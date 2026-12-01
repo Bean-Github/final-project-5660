@@ -23,6 +23,7 @@ export interface SceneCallbacks {
 export interface SceneController {
   updateAntSettings: (settings: AntSettings) => void;
   setAntManMode: (enabled: boolean) => void;
+  setFollowAnt: (enabled: boolean) => void;
   destroy: () => void;
 }
 
@@ -44,6 +45,7 @@ export async function startScene(
     return {
       updateAntSettings: () => {},
       setAntManMode: () => {},
+      setFollowAnt: () => {},
       destroy: () => {},
     };
   }
@@ -107,6 +109,17 @@ export async function startScene(
     }
   }
 
+  let isFollowingAnt = false;
+
+  function setFollowAnt(enabled: boolean) {
+    isFollowingAnt = enabled;
+    if (enabled) {
+      camera.followAnt(0);
+    } else {
+      camera.stopFollowingAnt();
+    }
+  }
+
   async function restartScene() {
     getTime().time = 0;
     lastReportedFood = -1;
@@ -117,6 +130,9 @@ export async function startScene(
     scene.colony?.antSystem?.applySettings(currentAntSettings);
     if (isAntManMode) {
       scene.colony?.antSystem?.setToMan();
+    }
+    if (isFollowingAnt) {
+      camera.followAnt(0);
     }
   }
 
@@ -291,7 +307,7 @@ const destroy = () => {
     device.destroy();
   };
 
-  return { updateAntSettings, destroy, setAntManMode };
+  return { updateAntSettings, destroy, setAntManMode, setFollowAnt };
 }
 
 

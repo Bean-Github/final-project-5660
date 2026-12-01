@@ -1,4 +1,4 @@
-import { vec3 } from 'gl-matrix';
+import { quat, mat4, vec3 } from 'gl-matrix';
 import GameObject from './GameObject';
 import ObjDrawable from '../drawables/ObjDrawable';
 import InstancedTextureMaterial from '../materials/InstancedTextureMaterial';
@@ -63,7 +63,13 @@ export default class AntSystemGO extends GameObject {
   private antObjDrawable: ObjDrawable;
   private antManObjDrawable: ObjDrawable;
 
-setMoveSpeed(speed: number): void {
+  // tracking
+  private antReadbackBuffer: GPUBuffer;
+  private trackedAntIndex = -1;
+  private isReadingAnt = false;
+  private trackedAntMatrix: mat4 = mat4.create();
+
+  setMoveSpeed(speed: number): void {
     this.moveSpeed = speed;
   }
 
@@ -213,7 +219,12 @@ setMoveSpeed(speed: number): void {
 
     this.antsBuffer = device.createBuffer({
       size: MAX_ANTS * ANT_STRIDE_BYTES,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
+    });
+
+    this.antReadbackBuffer = device.createBuffer({
+      size: 16, // 4 floats: pos.xyz + rotationY
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
 
     this.antCompute = this.createComputeShader();
@@ -316,9 +327,61 @@ setMoveSpeed(speed: number): void {
 
     const encoder = device.createCommandEncoder();
     this.antCompute.dispatch(encoder, this.antCount);
+
+    const shouldRead =
+      this.trackedAntIndex >= 0 &&
+      this.trackedAntIndex < this.antCount &&
+      !this.isReadingAnt;
+
+    if (shouldRead) {
+      encoder.copyBufferToBuffer(
+        this.antsBuffer,
+        this.trackedAntIndex * ANT_STRIDE_BYTES,
+        this.antReadbackBuffer,
+        0,
+        16,
+      );
+    }
+
     device.queue.submit([encoder.finish()]);
+
+    // Read back tracked ant position and rotation
+    if (shouldRead) {
+      this.isReadingAnt = true;
+      this.antReadbackBuffer
+        .mapAsync(GPUMapMode.READ)
+        .then(() => {
+          const f32 = new Float32Array(this.antReadbackBuffer.getMappedRange());
+          const posX = f32[0];
+          const posY = f32[1];
+          const posZ = f32[2];
+          const angle = f32[3];
+          this.antReadbackBuffer.unmap();
+
+          mat4.fromRotationTranslationScale(
+            this.trackedAntMatrix,
+            quat.setAxisAngle(quat.create(), [0, 1, 0], angle),
+            [posX, posY, posZ],
+            [1, 1, 1],
+          );
+          this.isReadingAnt = false;
+        })
+        .catch(() => {
+          this.isReadingAnt = false;
+        });
+    }
 
     this.instancedMaterial.instanceCount = this.antCount;
   }
+
+  setTrackedAnt(antIndex: number): void {
+    this.trackedAntIndex = antIndex;
+  }
+
+  getAntModelMatrix(antIndex: number): mat4 {
+    this.trackedAntIndex = antIndex;
+    return this.trackedAntMatrix;
+  }
+
 
 }

@@ -20,6 +20,10 @@ export default function App() {
     sceneControllerRef.current?.setAntManMode(enabled);
   };
 
+  const handleToggleFollowAnt = (enabled: boolean) => {
+    sceneControllerRef.current?.setFollowAnt(enabled);
+  }
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -58,6 +62,7 @@ export default function App() {
         antSettings={antSettings}
         onAntSettingsChange={handleAntSettingsChange}
         onToggleAntMan={handleToggleAntMan}
+        onToggleFollowAnt={handleToggleFollowAnt}
       />
     </div>
   );
